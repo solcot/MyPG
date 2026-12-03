@@ -54,6 +54,17 @@ class DataVisualizerApp:
         # 다중 파일 경로 리스트 (인덱스 0이 커서 표시 및 자동 포개기 기준)
         self.files1 = []
         self.files2 = []
+        # 파일별 그래프 표시 여부 관리 {path: bool}
+        self.visible_map1 = {}
+        self.visible_map2 = {}
+
+        # 그래프 아티스트 및 범례 클릭 매핑
+        self.artists1 = {}        # {path: [artist, ...]}
+        self.artists2 = {}        # {path: [artist, ...]}
+        self._legend_entries = {} # {(axis_num, path): [(handle, text), ...]}
+        self._legend_pick_map = {}# {leg_artist: (axis_num, path)}
+        self._last_pick_event = None
+
         self.ax2 = None
 
         # 파싱 및 변환 완료된 데이터 캐시 리스트
@@ -83,20 +94,34 @@ class DataVisualizerApp:
 
         # [축 1 패널]
         axis1_frame = tk.LabelFrame(
-            top_frame, text="📁 축 1 (좌측 Y축 - 파랑 계열 / [1★] 기준)",
+            top_frame, text="📁 축 1 (좌측 Y축 - 파랑 계열 / 더블클릭·Space·범례클릭: 숨김/표시)",
             fg="#003399", font=("", 8, "bold"), padx=4, pady=2
         )
         axis1_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 4))
 
         a1_bar = tk.Frame(axis1_frame)
         a1_bar.pack(fill=tk.X, pady=(0, 2))
-        tk.Button(a1_bar, text="➕추가", command=self.add_files1, width=6, padx=1).pack(side=tk.LEFT, padx=1)
-        tk.Button(a1_bar, text="➖삭제", command=self.remove_selected1, width=6, padx=1).pack(side=tk.LEFT, padx=1)
-        tk.Button(a1_bar, text="❌비움", command=self.clear_files1, width=6, padx=1).pack(side=tk.LEFT, padx=1)
-        tk.Button(a1_bar, text="▲", command=lambda: self.move_item(1, -1), width=2).pack(side=tk.LEFT, padx=(3, 0))
+        tk.Button(a1_bar, text="➕추가", command=self.add_files1, width=5, padx=1).pack(side=tk.LEFT, padx=1)
+        tk.Button(a1_bar, text="➖삭제", command=self.remove_selected1, width=5, padx=1).pack(side=tk.LEFT, padx=1)
+        tk.Button(a1_bar, text="❌비움", command=self.clear_files1, width=5, padx=1).pack(side=tk.LEFT, padx=1)
+        tk.Button(a1_bar, text="▲", command=lambda: self.move_item(1, -1), width=2).pack(side=tk.LEFT, padx=(2, 0))
         tk.Button(a1_bar, text="▼", command=lambda: self.move_item(1, 1), width=2).pack(side=tk.LEFT, padx=1)
 
-        tk.Label(a1_bar, text="|", fg="gray").pack(side=tk.LEFT, padx=3)
+        tk.Label(a1_bar, text="|", fg="gray").pack(side=tk.LEFT, padx=2)
+        tk.Button(
+            a1_bar, text="👁", command=lambda: self.toggle_selected_visibility(1),
+            width=2, bg="#e8f1ff", padx=0
+        ).pack(side=tk.LEFT, padx=1)
+        tk.Button(
+            a1_bar, text="All☑", command=lambda: self.set_all_visibility(1, True),
+            width=4, padx=0
+        ).pack(side=tk.LEFT, padx=1)
+        tk.Button(
+            a1_bar, text="All☐", command=lambda: self.set_all_visibility(1, False),
+            width=4, padx=0
+        ).pack(side=tk.LEFT, padx=1)
+
+        tk.Label(a1_bar, text="|", fg="gray").pack(side=tk.LEFT, padx=2)
         tk.Radiobutton(a1_bar, text="Delta", variable=self.mode1_var, value="delta", command=self.on_mode_change).pack(side=tk.LEFT)
         tk.Radiobutton(a1_bar, text="Delta(/s)", variable=self.mode1_var, value="delta_rate", command=self.on_mode_change).pack(side=tk.LEFT)
         tk.Radiobutton(a1_bar, text="누적(차분)", variable=self.mode1_var, value="cum_diff", command=self.on_mode_change).pack(side=tk.LEFT)
@@ -109,23 +134,39 @@ class DataVisualizerApp:
         self.listbox1.config(yscrollcommand=sb1.set)
         self.listbox1.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb1.pack(side=tk.RIGHT, fill=tk.Y)
+        self.listbox1.bind('<Double-Button-1>', lambda _e: self.toggle_selected_visibility(1))
+        self.listbox1.bind('<space>', lambda _e: (self.toggle_selected_visibility(1), "break")[1])
 
         # [축 2 패널]
         axis2_frame = tk.LabelFrame(
-            top_frame, text="📁 축 2 (우측 Y축 - 빨강 계열 / 선택 사항)",
+            top_frame, text="📁 축 2 (우측 Y축 - 빨강 계열 / 더블클릭·Space·범례클릭: 숨김/표시)",
             fg="#990000", font=("", 8, "bold"), padx=4, pady=2
         )
         axis2_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 5))
 
         a2_bar = tk.Frame(axis2_frame)
         a2_bar.pack(fill=tk.X, pady=(0, 2))
-        tk.Button(a2_bar, text="➕추가", command=self.add_files2, width=6, padx=1).pack(side=tk.LEFT, padx=1)
-        tk.Button(a2_bar, text="➖삭제", command=self.remove_selected2, width=6, padx=1).pack(side=tk.LEFT, padx=1)
-        tk.Button(a2_bar, text="❌비움", command=self.clear_files2, width=6, padx=1).pack(side=tk.LEFT, padx=1)
-        tk.Button(a2_bar, text="▲", command=lambda: self.move_item(2, -1), width=2).pack(side=tk.LEFT, padx=(3, 0))
+        tk.Button(a2_bar, text="➕추가", command=self.add_files2, width=5, padx=1).pack(side=tk.LEFT, padx=1)
+        tk.Button(a2_bar, text="➖삭제", command=self.remove_selected2, width=5, padx=1).pack(side=tk.LEFT, padx=1)
+        tk.Button(a2_bar, text="❌비움", command=self.clear_files2, width=5, padx=1).pack(side=tk.LEFT, padx=1)
+        tk.Button(a2_bar, text="▲", command=lambda: self.move_item(2, -1), width=2).pack(side=tk.LEFT, padx=(2, 0))
         tk.Button(a2_bar, text="▼", command=lambda: self.move_item(2, 1), width=2).pack(side=tk.LEFT, padx=1)
 
-        tk.Label(a2_bar, text="|", fg="gray").pack(side=tk.LEFT, padx=3)
+        tk.Label(a2_bar, text="|", fg="gray").pack(side=tk.LEFT, padx=2)
+        tk.Button(
+            a2_bar, text="👁", command=lambda: self.toggle_selected_visibility(2),
+            width=2, bg="#ffecec", padx=0
+        ).pack(side=tk.LEFT, padx=1)
+        tk.Button(
+            a2_bar, text="All☑", command=lambda: self.set_all_visibility(2, True),
+            width=4, padx=0
+        ).pack(side=tk.LEFT, padx=1)
+        tk.Button(
+            a2_bar, text="All☐", command=lambda: self.set_all_visibility(2, False),
+            width=4, padx=0
+        ).pack(side=tk.LEFT, padx=1)
+
+        tk.Label(a2_bar, text="|", fg="gray").pack(side=tk.LEFT, padx=2)
         tk.Radiobutton(a2_bar, text="Delta", variable=self.mode2_var, value="delta", command=self.on_mode_change).pack(side=tk.LEFT)
         tk.Radiobutton(a2_bar, text="Delta(/s)", variable=self.mode2_var, value="delta_rate", command=self.on_mode_change).pack(side=tk.LEFT)
         tk.Radiobutton(a2_bar, text="누적(차분)", variable=self.mode2_var, value="cum_diff", command=self.on_mode_change).pack(side=tk.LEFT)
@@ -138,6 +179,8 @@ class DataVisualizerApp:
         self.listbox2.config(yscrollcommand=sb2.set)
         self.listbox2.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb2.pack(side=tk.RIGHT, fill=tk.Y)
+        self.listbox2.bind('<Double-Button-1>', lambda _e: self.toggle_selected_visibility(2))
+        self.listbox2.bind('<space>', lambda _e: (self.toggle_selected_visibility(2), "break")[1])
 
         # [그래프 그리기 버튼]
         self.btn_plot = tk.Button(
@@ -255,7 +298,7 @@ class DataVisualizerApp:
         self.lbl_stats.pack(fill=tk.X, padx=6, pady=(1, 0))
 
         self.lbl_cursor = tk.Label(
-            self.info_frame, text="🎯 마우스 커서 위치 (각 축 1번째 데이터 기준): -",
+            self.info_frame, text="🎯 마우스 커서 위치 (각 축 표시 중인 1번째 데이터 기준): -",
             bg="#f0f4f8", fg="#222222", font=("Consolas", 9, "bold"), anchor="w"
         )
         self.lbl_cursor.pack(fill=tk.X, padx=6, pady=(0, 1))
@@ -271,6 +314,7 @@ class DataVisualizerApp:
             self.canvas.mpl_connect('resize_event', self.on_fig_resize),
             self.canvas.mpl_connect('motion_notify_event', self.on_mouse_move),
             self.canvas.mpl_connect('scroll_event', self.on_mouse_scroll),
+            self.canvas.mpl_connect('pick_event', self.on_legend_pick),
         ]
 
         # 단축키 F2: 상단 설정 패널 접기/펼치기
@@ -357,18 +401,185 @@ class DataVisualizerApp:
         self.schedule_layout_adjust()
 
     # ------------------------------------------------------------------
-    # 파일 목록 관리
+    # 파일 목록 및 표시/숨김 상태 관리
     # ------------------------------------------------------------------
-    def _refresh_listbox(self, listbox, file_list):
+    def _refresh_listbox(self, listbox, file_list, visible_map):
+        sel = listbox.curselection()
+        yview = listbox.yview()
         listbox.delete(0, tk.END)
         for idx, path in enumerate(file_list):
+            is_vis = visible_map.get(path, True)
+            chk = "☑ " if is_vis else "☐ "
             prefix = "[1★] " if idx == 0 else f"[{idx + 1}]  "
-            listbox.insert(tk.END, prefix + os.path.basename(path))
+            listbox.insert(tk.END, chk + prefix + os.path.basename(path))
+            listbox.itemconfig(idx, fg="#000000" if is_vis else "#999999")
+
+        for i in sel:
+            if i < len(file_list):
+                listbox.selection_set(i)
+        if yview:
+            listbox.yview_moveto(yview[0])
+
+    def toggle_selected_visibility(self, axis_num):
+        """선택한 파일(들)의 그래프 표시/숨김 상태를 즉시 토글"""
+        listbox = self.listbox1 if axis_num == 1 else self.listbox2
+        file_list = self.files1 if axis_num == 1 else self.files2
+        visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
+
+        sel = listbox.curselection()
+        if not sel:
+            return
+
+        for idx in sel:
+            path = file_list[idx]
+            visible_map[path] = not visible_map.get(path, True)
+
+        self._refresh_listbox(listbox, file_list, visible_map)
+        self._apply_visibility_changes()
+
+    def set_all_visibility(self, axis_num, visible):
+        """해당 축의 모든 파일을 일괄 표시(True) 또는 숨김(False)"""
+        listbox = self.listbox1 if axis_num == 1 else self.listbox2
+        file_list = self.files1 if axis_num == 1 else self.files2
+        visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
+
+        if not file_list:
+            return
+
+        for path in file_list:
+            visible_map[path] = visible
+
+        self._refresh_listbox(listbox, file_list, visible_map)
+        self._apply_visibility_changes()
+
+    def on_legend_pick(self, event):
+        """그래프 범례 항목 클릭 시 해당 파일의 모든 선(Raw/MA/Peak)을 즉시 토글"""
+        if self._closing:
+            return
+        if event.mouseevent is self._last_pick_event:
+            return
+        key = self._legend_pick_map.get(event.artist)
+        if not key:
+            return
+        self._last_pick_event = event.mouseevent
+
+        axis_num, path = key
+        if axis_num == 1:
+            self.visible_map1[path] = not self.visible_map1.get(path, True)
+            self._refresh_listbox(self.listbox1, self.files1, self.visible_map1)
+        else:
+            self.visible_map2[path] = not self.visible_map2.get(path, True)
+            self._refresh_listbox(self.listbox2, self.files2, self.visible_map2)
+
+        self._apply_visibility_changes()
+
+    def _get_visible_series(self, axis_num):
+        series_list = self.series1 if axis_num == 1 else self.series2
+        visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
+        return [s for s in series_list if visible_map.get(s['path'], True)]
+
+    def _get_series_y_bounds(self, series_list, visible_map):
+        show_raw = self.show_raw_var.get()
+        show_peak = self.show_peak_var.get()
+        y_min = float('inf')
+        y_max = float('-inf')
+        has_visible = False
+
+        for s in series_list:
+            if not visible_map.get(s['path'], True):
+                continue
+            has_visible = True
+            if show_raw:
+                vals = s['vals']
+                y_min = min(y_min, min(vals))
+                y_max = max(y_max, max(vals))
+            else:
+                ma = s['ma']
+                y_min = min(y_min, min(ma))
+                y_max = max(y_max, max(ma))
+                if show_peak and s['vals']:
+                    y_max = max(y_max, max(s['vals']))
+
+        return has_visible, y_min, y_max
+
+    def _calc_ylim(self, y_min, y_max):
+        span = y_max - y_min
+        pad = span * 0.05 if span > 0 else max(abs(y_max) * 0.1, 1.0)
+        bottom = 0.0 if y_min >= 0 else y_min - pad
+        top = y_max + pad
+        if top <= bottom:
+            top = bottom + 1.0
+        return bottom, top
+
+    def _update_stats_label(self):
+        vis1 = self._get_visible_series(1)
+        vis2 = self._get_visible_series(2)
+
+        if vis1:
+            stat_text = self.format_stat(vis1[0], len(vis1))
+        else:
+            stat_text = "[축1: 표시 중인 데이터 없음]"
+
+        if self.series2:
+            if vis2:
+                stat_text += "   ||   " + self.format_stat(vis2[0], len(vis2))
+            else:
+                stat_text += "   ||   [축2: 표시 중인 데이터 없음]"
+
+        self.lbl_stats.config(text="📊 (표시 중 1번째 데이터 요약) " + stat_text)
+
+    def _apply_visibility_changes(self):
+        """파일 재로딩 없이 현재 그래프의 아티스트 표시 여부, 범례 투명도, Y축 범위 즉시 갱신"""
+        if not self.series1 and not self.series2:
+            return
+
+        # 1. 축1 / 축2 아티스트 표시 여부 반영
+        for path, arts in self.artists1.items():
+            vis = self.visible_map1.get(path, True)
+            for a in arts:
+                a.set_visible(vis)
+
+        for path, arts in self.artists2.items():
+            vis = self.visible_map2.get(path, True)
+            for a in arts:
+                a.set_visible(vis)
+
+        # 2. 범례 항목 투명도 동기화 (숨김 항목은 흐리게 표시해 다시 클릭 가능)
+        for (axis_num, path), entries in self._legend_entries.items():
+            visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
+            vis = visible_map.get(path, True)
+            alpha = 1.0 if vis else 0.25
+            for handle, text in entries:
+                handle.set_visible(True)
+                handle.set_alpha(alpha)
+                text.set_alpha(alpha)
+
+        # 3. 수동 Y최대값이 비어있으면 표시 중인 데이터 기준으로 Y축 자동 재조정
+        if not self.y1_entry.get().strip():
+            has_v1, y1_min, y1_max = self._get_series_y_bounds(self.series1, self.visible_map1)
+            if has_v1:
+                b1, t1 = self._calc_ylim(y1_min, y1_max)
+                self.ax1.set_ylim(bottom=b1, top=t1)
+
+        if self.ax2 and self.series2 and not self.y2_entry.get().strip():
+            has_v2, y2_min, y2_max = self._get_series_y_bounds(self.series2, self.visible_map2)
+            if has_v2:
+                b2, t2 = self._calc_ylim(y2_min, y2_max)
+                self.base_y2_max = t2 if t2 > 0 else 1.0
+                if float(self.offset_scale.get()) == 0.0 and float(self.zoom_scale.get()) == 1.0:
+                    self.ax2.set_ylim(bottom=b2, top=t2)
+                else:
+                    self.update_ax2_transform()
+
+        # 4. 요약 통계 갱신 및 즉시 다시 그리기
+        self._update_stats_label()
+        self.canvas.draw_idle()
 
     def move_item(self, axis_num, direction):
         """선택한 항목의 순서를 위(-1) / 아래(+1)로 이동하여 [1★] 기준 변경"""
         listbox = self.listbox1 if axis_num == 1 else self.listbox2
         file_list = self.files1 if axis_num == 1 else self.files2
+        visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
 
         sel = listbox.curselection()
         if len(sel) != 1:
@@ -377,7 +588,8 @@ class DataVisualizerApp:
         new_idx = idx + direction
         if 0 <= new_idx < len(file_list):
             file_list[idx], file_list[new_idx] = file_list[new_idx], file_list[idx]
-            self._refresh_listbox(listbox, file_list)
+            self._refresh_listbox(listbox, file_list, visible_map)
+            listbox.selection_clear(0, tk.END)
             listbox.selection_set(new_idx)
             listbox.see(new_idx)
             if self.files1 and self.series1:
@@ -392,19 +604,22 @@ class DataVisualizerApp:
             for p in paths:
                 if p not in self.files1:
                     self.files1.append(p)
-            self._refresh_listbox(self.listbox1, self.files1)
+                    self.visible_map1[p] = True
+            self._refresh_listbox(self.listbox1, self.files1, self.visible_map1)
 
     def remove_selected1(self):
         selected = list(self.listbox1.curselection())
         for idx in reversed(selected):
-            del self.files1[idx]
-        self._refresh_listbox(self.listbox1, self.files1)
+            path = self.files1.pop(idx)
+            self.visible_map1.pop(path, None)
+        self._refresh_listbox(self.listbox1, self.files1, self.visible_map1)
         if self.files1 and self.series1:
             self.plot_data()
 
     def clear_files1(self):
         self.files1.clear()
-        self._refresh_listbox(self.listbox1, self.files1)
+        self.visible_map1.clear()
+        self._refresh_listbox(self.listbox1, self.files1, self.visible_map1)
 
     def add_files2(self):
         paths = filedialog.askopenfilenames(
@@ -415,19 +630,22 @@ class DataVisualizerApp:
             for p in paths:
                 if p not in self.files2:
                     self.files2.append(p)
-            self._refresh_listbox(self.listbox2, self.files2)
+                    self.visible_map2[p] = True
+            self._refresh_listbox(self.listbox2, self.files2, self.visible_map2)
 
     def remove_selected2(self):
         selected = list(self.listbox2.curselection())
         for idx in reversed(selected):
-            del self.files2[idx]
-        self._refresh_listbox(self.listbox2, self.files2)
+            path = self.files2.pop(idx)
+            self.visible_map2.pop(path, None)
+        self._refresh_listbox(self.listbox2, self.files2, self.visible_map2)
         if self.files1 and self.series1:
             self.plot_data()
 
     def clear_files2(self):
         self.files2.clear()
-        self._refresh_listbox(self.listbox2, self.files2)
+        self.visible_map2.clear()
+        self._refresh_listbox(self.listbox2, self.files2, self.visible_map2)
         if self.files1 and self.series1:
             self.plot_data()
 
@@ -595,6 +813,11 @@ class DataVisualizerApp:
             self.ax2.remove()
             self.ax2 = None
         self.vline = None
+        self.artists1.clear()
+        self.artists2.clear()
+        self._legend_entries.clear()
+        self._legend_pick_map.clear()
+        self._last_pick_event = None
 
         self.offset_scale.set(0)
         self.zoom_scale.set(1.0)
@@ -605,30 +828,46 @@ class DataVisualizerApp:
             mode1_tag, _ = self._get_mode_meta(mode1)
             mode2_tag, _ = self._get_mode_meta(mode2)
 
+            keys1 = []
+            keys2 = []
+
             # --- 1. 축 1 (왼쪽 Y축) ---
             self.series1 = self.load_axis_series(self.files1, mode1, self.ma_window)
-            min_y1 = float('inf')
 
             for idx, s in enumerate(self.series1):
                 ma_color, raw_color = AXIS1_COLORS[idx % len(AXIS1_COLORS)]
-                min_y1 = min(min_y1, min(s['vals']))
+                is_vis = self.visible_map1.get(s['path'], True)
+                arts = []
 
                 if self.show_raw_var.get():
-                    self.ax1.plot(
+                    (line_raw,) = self.ax1.plot(
                         s['times'], s['vals'], color=raw_color,
-                        linewidth=0.5, alpha=0.40, label=f"{s['name']} Raw"
+                        linewidth=0.5, alpha=0.40, label=f"{s['name']} Raw",
+                        visible=is_vis
                     )
-                self.ax1.plot(
+                    arts.append(line_raw)
+                    keys1.append((1, s['path']))
+
+                (line_ma,) = self.ax1.plot(
                     s['times'], s['ma'], color=ma_color,
-                    linewidth=1.6, alpha=0.95, label=f"{s['name']} {self.ma_window} MA"
+                    linewidth=1.6, alpha=0.95, label=f"{s['name']} {self.ma_window} MA",
+                    visible=is_vis
                 )
+                arts.append(line_ma)
+                keys1.append((1, s['path']))
+
                 if self.show_peak_var.get():
                     max_v = max(s['vals'])
                     max_t = s['times'][s['vals'].index(max_v)]
-                    self.ax1.scatter(
+                    sc_peak = self.ax1.scatter(
                         [max_t], [max_v], color=ma_color, s=36, zorder=5,
-                        label=f"{s['name']} Peak ({max_v:,.1f}{s['unit']})"
+                        label=f"{s['name']} Peak ({max_v:,.1f}{s['unit']})",
+                        visible=is_vis
                     )
+                    arts.append(sc_peak)
+                    keys1.append((1, s['path']))
+
+                self.artists1[s['path']] = arts
 
             y1_label = (
                 self.series1[0]['name']
@@ -639,37 +878,51 @@ class DataVisualizerApp:
             self.ax1.set_ylabel(y1_label + mode1_tag, fontsize=10, color='blue', fontweight='bold', labelpad=3)
             self.ax1.tick_params(axis='y', labelcolor='blue', labelsize=9)
             self.ax1.margins(x=0, y=0.03)
-            if min_y1 >= 0:
-                self.ax1.set_ylim(bottom=0)
 
-            stat_text = self.format_stat(self.series1[0], len(self.series1))
+            has_v1, y1_min, y1_max = self._get_series_y_bounds(self.series1, self.visible_map1)
+            if has_v1:
+                b1, t1 = self._calc_ylim(y1_min, y1_max)
+                self.ax1.set_ylim(bottom=b1, top=t1)
 
             # --- 2. 축 2 (오른쪽 Y축) ---
             if self.files2:
                 self.series2 = self.load_axis_series(self.files2, mode2, self.ma_window)
                 self.ax2 = self.ax1.twinx()
-                min_y2 = float('inf')
 
                 for idx, s in enumerate(self.series2):
                     ma_color, raw_color = AXIS2_COLORS[idx % len(AXIS2_COLORS)]
-                    min_y2 = min(min_y2, min(s['vals']))
+                    is_vis = self.visible_map2.get(s['path'], True)
+                    arts = []
 
                     if self.show_raw_var.get():
-                        self.ax2.plot(
+                        (line_raw,) = self.ax2.plot(
                             s['times'], s['vals'], color=raw_color,
-                            linewidth=0.5, alpha=0.40, label=f"{s['name']} Raw"
+                            linewidth=0.5, alpha=0.40, label=f"{s['name']} Raw",
+                            visible=is_vis
                         )
-                    self.ax2.plot(
+                        arts.append(line_raw)
+                        keys2.append((2, s['path']))
+
+                    (line_ma,) = self.ax2.plot(
                         s['times'], s['ma'], color=ma_color,
-                        linewidth=1.6, alpha=0.95, label=f"{s['name']} {self.ma_window} MA"
+                        linewidth=1.6, alpha=0.95, label=f"{s['name']} {self.ma_window} MA",
+                        visible=is_vis
                     )
+                    arts.append(line_ma)
+                    keys2.append((2, s['path']))
+
                     if self.show_peak_var.get():
                         max_v = max(s['vals'])
                         max_t = s['times'][s['vals'].index(max_v)]
-                        self.ax2.scatter(
+                        sc_peak = self.ax2.scatter(
                             [max_t], [max_v], color=ma_color, s=36, zorder=5,
-                            label=f"{s['name']} Peak ({max_v:,.1f}{s['unit']})"
+                            label=f"{s['name']} Peak ({max_v:,.1f}{s['unit']})",
+                            visible=is_vis
                         )
+                        arts.append(sc_peak)
+                        keys2.append((2, s['path']))
+
+                    self.artists2[s['path']] = arts
 
                 y2_label = (
                     self.series2[0]['name']
@@ -679,11 +932,15 @@ class DataVisualizerApp:
                 self.ax2.set_ylabel(y2_label + mode2_tag, fontsize=10, color='red', fontweight='bold', labelpad=3)
                 self.ax2.tick_params(axis='y', labelcolor='red', labelsize=9)
                 self.ax2.margins(x=0, y=0.03)
-                if min_y2 >= 0:
-                    self.ax2.set_ylim(bottom=0)
 
-                _, top2 = self.ax2.get_ylim()
-                self.base_y2_max = top2 if top2 > 0 else 1.0
+                has_v2, y2_min, y2_max = self._get_series_y_bounds(self.series2, self.visible_map2)
+                if has_v2:
+                    b2, t2 = self._calc_ylim(y2_min, y2_max)
+                    self.ax2.set_ylim(bottom=b2, top=t2)
+                    self.base_y2_max = t2 if t2 > 0 else 1.0
+                else:
+                    _, top2 = self.ax2.get_ylim()
+                    self.base_y2_max = top2 if top2 > 0 else 1.0
 
                 self.ax1.set_title(
                     f"{y1_label}{mode1_tag}  vs  {y2_label}{mode2_tag}",
@@ -694,16 +951,35 @@ class DataVisualizerApp:
                 lines2, labels2 = self.ax2.get_legend_handles_labels()
                 all_lines = lines1 + lines2
                 all_labels = labels1 + labels2
+                all_keys = keys1 + keys2
                 ncol = 2 if len(all_labels) > 6 else 1
-                self.ax1.legend(all_lines, all_labels, loc='upper left', fontsize=8, ncol=ncol, framealpha=0.82)
-
-                stat_text += "   ||   " + self.format_stat(self.series2[0], len(self.series2))
+                leg = self.ax1.legend(all_lines, all_labels, loc='upper left', fontsize=8, ncol=ncol, framealpha=0.82)
             else:
                 self.series2 = []
                 self.ax1.set_title(f"{y1_label}{mode1_tag}", fontsize=11, fontweight='bold', pad=4)
                 lines1, labels1 = self.ax1.get_legend_handles_labels()
+                all_keys = keys1
                 ncol = 2 if len(labels1) > 6 else 1
-                self.ax1.legend(lines1, labels1, loc='upper left', fontsize=8, ncol=ncol, framealpha=0.82)
+                leg = self.ax1.legend(lines1, labels1, loc='upper left', fontsize=8, ncol=ncol, framealpha=0.82)
+
+            # 범례 클릭 토글 바인딩 및 초기 투명도 동기화
+            leg_handles = getattr(leg, 'legend_handles', getattr(leg, 'legendHandles', []))
+            leg_texts = leg.get_texts()
+            for handle, text, key in zip(leg_handles, leg_texts, all_keys):
+                axis_num, path = key
+                visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
+                vis = visible_map.get(path, True)
+                alpha = 1.0 if vis else 0.25
+
+                handle.set_visible(True)
+                handle.set_alpha(alpha)
+                text.set_alpha(alpha)
+
+                handle.set_picker(True)
+                text.set_picker(True)
+                self._legend_pick_map[handle] = key
+                self._legend_pick_map[text] = key
+                self._legend_entries.setdefault(key, []).append((handle, text))
 
             self.ax1.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=6, maxticks=16))
             self.ax1.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M:%S'))
@@ -714,10 +990,11 @@ class DataVisualizerApp:
                 x=self.series1[0]['times'][0], color='gray', linestyle=':', linewidth=1.2, visible=False
             )
 
-            self.lbl_stats.config(text="📊 (1번째 데이터 요약) " + stat_text)
-            self.lbl_cursor.config(text="🎯 마우스 커서 위치 (각 축 1번째 데이터 기준): 그래프 위로 마우스를 올려주세요.")
             self.y1_entry.delete(0, tk.END)
             self.y2_entry.delete(0, tk.END)
+
+            self._update_stats_label()
+            self.lbl_cursor.config(text="🎯 마우스 커서 위치 (각 축 표시 중인 1번째 데이터 기준): 그래프 위로 마우스를 올려주세요.")
 
             self.adjust_layout(draw=False)
             self.canvas.draw()
@@ -742,12 +1019,14 @@ class DataVisualizerApp:
         self.canvas.draw_idle()
 
     def auto_align_ax2(self):
-        if not self.ax2 or not self.series1 or not self.series2:
-            messagebox.showinfo("안내", "축 1과 축 2에 데이터를 모두 불러온 상태에서 사용할 수 있습니다.")
+        vis1 = self._get_visible_series(1)
+        vis2 = self._get_visible_series(2)
+        if not self.ax2 or not vis1 or not vis2:
+            messagebox.showinfo("안내", "축 1과 축 2에 표시 중인 데이터가 각각 1개 이상 있어야 사용할 수 있습니다.")
             return
 
-        ma1 = self.series1[0]['ma']
-        ma2 = self.series2[0]['ma']
+        ma1 = vis1[0]['ma']
+        ma2 = vis2[0]['ma']
 
         y1_bot, y1_top = self.ax1.get_ylim()
         y1_span = y1_top - y1_bot
@@ -791,7 +1070,7 @@ class DataVisualizerApp:
         self.plot_data()
 
     # ------------------------------------------------------------------
-    # 실시간 마우스 커서 추적 (각 축 첫 번째 데이터 Raw + MA 표시)
+    # 실시간 마우스 커서 추적 (각 축 표시 중인 첫 번째 데이터 Raw + MA 표시)
     # ------------------------------------------------------------------
     def find_nearest_index(self, times, target_dt):
         pos = bisect.bisect_left(times, target_dt)
@@ -806,39 +1085,52 @@ class DataVisualizerApp:
     def on_mouse_move(self, event):
         if self._closing:
             return
-        if not event.inaxes or not self.series1:
+        if not event.inaxes or (not self.series1 and not self.series2):
             if self.vline and self.vline.get_visible():
                 self.vline.set_visible(False)
                 self.canvas.draw_idle()
             return
 
         try:
+            vis1 = self._get_visible_series(1)
+            vis2 = self._get_visible_series(2)
+            if not vis1 and not vis2:
+                if self.vline and self.vline.get_visible():
+                    self.vline.set_visible(False)
+                    self.canvas.draw_idle()
+                self.lbl_cursor.config(text="🎯 마우스 커서 위치: 표시 중인 데이터가 없습니다.")
+                return
+
             cursor_dt = mdates.num2date(event.xdata).replace(tzinfo=None)
+            parts = []
+            ref_time = None
 
-            s1 = self.series1[0]
-            idx1 = self.find_nearest_index(s1['times'], cursor_dt)
-            t_str = s1['times'][idx1].strftime('%H:%M:%S')
-            u1 = s1['unit']
-            v1_str = (
-                f"[축1] {s1['name']} "
-                f"Raw: {s1['vals'][idx1]:,.2f}{u1} / MA({self.ma_window}): {s1['ma'][idx1]:,.2f}{u1}"
-            )
-            cursor_info = f"🎯 시각: {t_str}  |  {v1_str}"
+            if vis1:
+                s1 = vis1[0]
+                idx1 = self.find_nearest_index(s1['times'], cursor_dt)
+                ref_time = s1['times'][idx1]
+                u1 = s1['unit']
+                parts.append(
+                    f"[축1] {s1['name']} "
+                    f"Raw: {s1['vals'][idx1]:,.2f}{u1} / MA({self.ma_window}): {s1['ma'][idx1]:,.2f}{u1}"
+                )
 
-            if self.series2:
-                s2 = self.series2[0]
+            if vis2:
+                s2 = vis2[0]
                 idx2 = self.find_nearest_index(s2['times'], cursor_dt)
+                if ref_time is None:
+                    ref_time = s2['times'][idx2]
                 u2 = s2['unit']
-                v2_str = (
+                parts.append(
                     f"[축2] {s2['name']} "
                     f"Raw: {s2['vals'][idx2]:,.2f}{u2} / MA({self.ma_window}): {s2['ma'][idx2]:,.2f}{u2}"
                 )
-                cursor_info += f"  |  {v2_str}"
 
-            self.lbl_cursor.config(text=cursor_info)
+            t_str = ref_time.strftime('%H:%M:%S')
+            self.lbl_cursor.config(text=f"🎯 시각: {t_str}  |  " + "  |  ".join(parts))
 
-            if self.vline:
-                self.vline.set_xdata([s1['times'][idx1], s1['times'][idx1]])
+            if self.vline and ref_time is not None:
+                self.vline.set_xdata([ref_time, ref_time])
                 self.vline.set_visible(True)
                 self.canvas.draw_idle()
         except Exception:
@@ -865,3 +1157,4 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = DataVisualizerApp(root)
     root.mainloop()
+ 
