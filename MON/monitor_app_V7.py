@@ -59,10 +59,9 @@ class DataVisualizerApp:
         self.visible_map2 = {}
 
         # 그래프 아티스트 및 범례 클릭 매핑
-        self.artists1 = {}        # {path: [artist, ...]}
-        self.artists2 = {}        # {path: [artist, ...]}
-        self._legend_entries = {} # {(axis_num, path): [(handle, text), ...]}
-        self._legend_pick_map = {}# {leg_artist: (axis_num, path)}
+        self.artists1 = {}         # {path: [artist, ...]}
+        self.artists2 = {}         # {path: [artist, ...]}
+        self._legend_pick_map = {} # {leg_artist: (axis_num, path)}
         self._last_pick_event = None
 
         self.ax2 = None
@@ -453,7 +452,7 @@ class DataVisualizerApp:
         self._apply_visibility_changes()
 
     def on_legend_pick(self, event):
-        """그래프 범례 항목 클릭 시 해당 파일의 모든 선(Raw/MA/Peak)을 즉시 토글"""
+        """그래프 범례 항목 클릭 시 해당 파일의 모든 선(Raw/MA/Peak)을 즉시 숨김"""
         if self._closing:
             return
         if event.mouseevent is self._last_pick_event:
@@ -472,6 +471,56 @@ class DataVisualizerApp:
             self._refresh_listbox(self.listbox2, self.files2, self.visible_map2)
 
         self._apply_visibility_changes()
+
+    def _rebuild_legend(self):
+        """현재 표시 중인(visible=True) 데이터만으로 범례를 재구성"""
+        old_leg = self.ax1.get_legend()
+        if old_leg is not None:
+            old_leg.remove()
+
+        self._legend_pick_map.clear()
+
+        vis_lines = []
+        vis_labels = []
+        vis_keys = []
+
+        for s in self.series1:
+            path = s['path']
+            if not self.visible_map1.get(path, True):
+                continue
+            for art in self.artists1.get(path, []):
+                lbl = art.get_label()
+                if lbl and not lbl.startswith('_'):
+                    vis_lines.append(art)
+                    vis_labels.append(lbl)
+                    vis_keys.append((1, path))
+
+        for s in self.series2:
+            path = s['path']
+            if not self.visible_map2.get(path, True):
+                continue
+            for art in self.artists2.get(path, []):
+                lbl = art.get_label()
+                if lbl and not lbl.startswith('_'):
+                    vis_lines.append(art)
+                    vis_labels.append(lbl)
+                    vis_keys.append((2, path))
+
+        if not vis_lines:
+            return
+
+        ncol = 2 if len(vis_labels) > 6 else 1
+        leg = self.ax1.legend(
+            vis_lines, vis_labels, loc='upper left', fontsize=8, ncol=ncol, framealpha=0.82
+        )
+
+        leg_handles = getattr(leg, 'legend_handles', getattr(leg, 'legendHandles', []))
+        leg_texts = leg.get_texts()
+        for handle, text, key in zip(leg_handles, leg_texts, vis_keys):
+            handle.set_picker(True)
+            text.set_picker(True)
+            self._legend_pick_map[handle] = key
+            self._legend_pick_map[text] = key
 
     def _get_visible_series(self, axis_num):
         series_list = self.series1 if axis_num == 1 else self.series2
@@ -529,7 +578,7 @@ class DataVisualizerApp:
         self.lbl_stats.config(text="📊 (표시 중 1번째 데이터 요약) " + stat_text)
 
     def _apply_visibility_changes(self):
-        """파일 재로딩 없이 현재 그래프의 아티스트 표시 여부, 범례 투명도, Y축 범위 즉시 갱신"""
+        """파일 재로딩 없이 현재 그래프의 아티스트 표시 여부, 범례, Y축 범위 즉시 갱신"""
         if not self.series1 and not self.series2:
             return
 
@@ -544,15 +593,8 @@ class DataVisualizerApp:
             for a in arts:
                 a.set_visible(vis)
 
-        # 2. 범례 항목 투명도 동기화 (숨김 항목은 흐리게 표시해 다시 클릭 가능)
-        for (axis_num, path), entries in self._legend_entries.items():
-            visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
-            vis = visible_map.get(path, True)
-            alpha = 1.0 if vis else 0.25
-            for handle, text in entries:
-                handle.set_visible(True)
-                handle.set_alpha(alpha)
-                text.set_alpha(alpha)
+        # 2. 표시 중인 항목만 남도록 범례 재구성 (숨김 항목은 범례에서 제거)
+        self._rebuild_legend()
 
         # 3. 수동 Y최대값이 비어있으면 표시 중인 데이터 기준으로 Y축 자동 재조정
         if not self.y1_entry.get().strip():
@@ -815,7 +857,6 @@ class DataVisualizerApp:
         self.vline = None
         self.artists1.clear()
         self.artists2.clear()
-        self._legend_entries.clear()
         self._legend_pick_map.clear()
         self._last_pick_event = None
 
@@ -827,9 +868,6 @@ class DataVisualizerApp:
             mode2 = self.mode2_var.get()
             mode1_tag, _ = self._get_mode_meta(mode1)
             mode2_tag, _ = self._get_mode_meta(mode2)
-
-            keys1 = []
-            keys2 = []
 
             # --- 1. 축 1 (왼쪽 Y축) ---
             self.series1 = self.load_axis_series(self.files1, mode1, self.ma_window)
@@ -846,7 +884,6 @@ class DataVisualizerApp:
                         visible=is_vis
                     )
                     arts.append(line_raw)
-                    keys1.append((1, s['path']))
 
                 (line_ma,) = self.ax1.plot(
                     s['times'], s['ma'], color=ma_color,
@@ -854,7 +891,6 @@ class DataVisualizerApp:
                     visible=is_vis
                 )
                 arts.append(line_ma)
-                keys1.append((1, s['path']))
 
                 if self.show_peak_var.get():
                     max_v = max(s['vals'])
@@ -865,7 +901,6 @@ class DataVisualizerApp:
                         visible=is_vis
                     )
                     arts.append(sc_peak)
-                    keys1.append((1, s['path']))
 
                 self.artists1[s['path']] = arts
 
@@ -901,7 +936,6 @@ class DataVisualizerApp:
                             visible=is_vis
                         )
                         arts.append(line_raw)
-                        keys2.append((2, s['path']))
 
                     (line_ma,) = self.ax2.plot(
                         s['times'], s['ma'], color=ma_color,
@@ -909,7 +943,6 @@ class DataVisualizerApp:
                         visible=is_vis
                     )
                     arts.append(line_ma)
-                    keys2.append((2, s['path']))
 
                     if self.show_peak_var.get():
                         max_v = max(s['vals'])
@@ -920,7 +953,6 @@ class DataVisualizerApp:
                             visible=is_vis
                         )
                         arts.append(sc_peak)
-                        keys2.append((2, s['path']))
 
                     self.artists2[s['path']] = arts
 
@@ -946,40 +978,12 @@ class DataVisualizerApp:
                     f"{y1_label}{mode1_tag}  vs  {y2_label}{mode2_tag}",
                     fontsize=11, fontweight='bold', pad=4
                 )
-
-                lines1, labels1 = self.ax1.get_legend_handles_labels()
-                lines2, labels2 = self.ax2.get_legend_handles_labels()
-                all_lines = lines1 + lines2
-                all_labels = labels1 + labels2
-                all_keys = keys1 + keys2
-                ncol = 2 if len(all_labels) > 6 else 1
-                leg = self.ax1.legend(all_lines, all_labels, loc='upper left', fontsize=8, ncol=ncol, framealpha=0.82)
             else:
                 self.series2 = []
                 self.ax1.set_title(f"{y1_label}{mode1_tag}", fontsize=11, fontweight='bold', pad=4)
-                lines1, labels1 = self.ax1.get_legend_handles_labels()
-                all_keys = keys1
-                ncol = 2 if len(labels1) > 6 else 1
-                leg = self.ax1.legend(lines1, labels1, loc='upper left', fontsize=8, ncol=ncol, framealpha=0.82)
 
-            # 범례 클릭 토글 바인딩 및 초기 투명도 동기화
-            leg_handles = getattr(leg, 'legend_handles', getattr(leg, 'legendHandles', []))
-            leg_texts = leg.get_texts()
-            for handle, text, key in zip(leg_handles, leg_texts, all_keys):
-                axis_num, path = key
-                visible_map = self.visible_map1 if axis_num == 1 else self.visible_map2
-                vis = visible_map.get(path, True)
-                alpha = 1.0 if vis else 0.25
-
-                handle.set_visible(True)
-                handle.set_alpha(alpha)
-                text.set_alpha(alpha)
-
-                handle.set_picker(True)
-                text.set_picker(True)
-                self._legend_pick_map[handle] = key
-                self._legend_pick_map[text] = key
-                self._legend_entries.setdefault(key, []).append((handle, text))
+            # 표시 중인 항목만으로 범례 생성 및 클릭 바인딩
+            self._rebuild_legend()
 
             self.ax1.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=6, maxticks=16))
             self.ax1.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M:%S'))
@@ -1157,4 +1161,3 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = DataVisualizerApp(root)
     root.mainloop()
- 
